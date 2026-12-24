@@ -1,0 +1,60 @@
+{
+  "name": "@syzygy-pqc/aegis-sigil",
+  "version": "1.0.0",
+  "description": "Apache-2.0 Zero-Password Mutual Post-Quantum Authentication SDK, Express Middleware, CLI & Docker Auth Gateway (FIPS 204 ML-DSA-87 syz-pq1.* tokens + PQ-DPoP sender-constrained requests + Shamir GF(256) 2-of-3 FIPS 205 SLH-DSA-256s recovery). Production PQC identity 12 months ahead of legacy IAM Q4 2027 roadmaps.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Syzygy Holdings B.V. (Standalone EU Entity) & Syzygy Defense, Inc. (Standalone US Entity)",
+  "homepage": "https://github.com/arrowv14342492abdoul-ship-it/syzygy-aegis-sigil#readme",
+  "bugs": {
+    "url": "https://github.com/arrowv14342492abdoul-ship-it/syzygy-aegis-sigil/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arrowv14342492abdoul-ship-it/syzygy-aegis-sigil.git"
+  },
+  "bin": {
+    "aegis-sigil": "bin/aegis-sigil.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "Dockerfile",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "pqc",
+    "post-quantum",
+    "authentication",
+    "zero-password",
+    "ml-dsa-87",
+    "slh-dsa-256s",
+    "fips-204",
+    "fips-205",
+    "dpop",
+    "pq-dpop",
+    "shamir-secret-sharing",
+    "webauthn",
+    "iam",
+    "zero-trust",
+    "express-middleware"
+  ],
+  "scripts": {
+    "test": "node --test test/aegisSigil.test.mjs",
+    "selftest": "node bin/aegis-sigil.mjs selftest"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

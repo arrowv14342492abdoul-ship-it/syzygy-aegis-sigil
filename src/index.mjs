@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { slh_dsa_shake_256s } from '@noble/post-quantum/slh-dsa.js';
 
-export const PACKAGE_VERSION = '1.0.0';
+export const PACKAGE_VERSION = '1.1.0';
 export const TOKEN_PREFIX = 'syz-pq1';
 
 function toB64Url(buf) {
@@ -283,6 +283,84 @@ export function signSlhDsaRecovery(message, secretKey) {
 export function verifySlhDsaRecovery(signature, message, publicKey) {
   const msg = Buffer.isBuffer(message) ? new Uint8Array(message) : new Uint8Array(Buffer.from(String(message), 'utf8'));
   return slh_dsa_shake_256s.verify(new Uint8Array(signature), msg, new Uint8Array(publicKey));
+}
+
+// ============================================================================
+// Zero-Password ML-DSA-87 Challenge-Response Login (used by the HTTP gateway)
+// ============================================================================
+
+export const LOGIN_DOMAIN = 'AEGIS-SIGIL-LOGIN-V1';
+export const REGISTER_DOMAIN = 'AEGIS-SIGIL-REGISTER-V1';
+export const SUBJECT_PATTERN = /^[A-Za-z0-9._@-]{1,128}$/;
+
+/** RFC 7638-style SHA-256 thumbprint of an EC P-256 JWK (matches `verifyDpopProof`). */
+export function computeJwkThumbprint(jwk) {
+  const canonical = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('base64url');
+}
+
+/** Canonical, newline-delimited login transcript signed by the client device key. */
+export function buildLoginMessage({ challengeId, nonce, sub, dpopJkt }) {
+  for (const [name, v] of Object.entries({ challengeId, nonce, sub })) {
+    if (typeof v !== 'string' || v.length === 0 || /[\r\n]/.test(v)) {
+      throw new Error(`Invalid login transcript field: ${name}`);
+    }
+  }
+  if (dpopJkt !== undefined && dpopJkt !== null && (typeof dpopJkt !== 'string' || /[\r\n]/.test(dpopJkt))) {
+    throw new Error('Invalid login transcript field: dpopJkt');
+  }
+  return Buffer.from([LOGIN_DOMAIN, challengeId, nonce, sub, dpopJkt || '-'].join('\n'), 'utf8');
+}
+
+/** Canonical registration proof-of-possession transcript. */
+export function buildRegisterMessage({ sub, publicKeyB64Url }) {
+  return Buffer.from([REGISTER_DOMAIN, String(sub), String(publicKeyB64Url)].join('\n'), 'utf8');
+}
+
+function toKeyBytes(key) {
+  return typeof key === 'string' ? new Uint8Array(fromB64Url(key)) : new Uint8Array(key);
+}
+
+/**
+ * Client side: sign a gateway challenge (from `POST /auth/challenge`) with the device's
+ * ML-DSA-87 secret key. Returns the JSON body for `POST /auth/verify`.
+ */
+export function signLoginChallenge({ challenge, sub, secretKey, dpopJkt }) {
+  const msg = buildLoginMessage({ challengeId: challenge.challengeId, nonce: challenge.nonce, sub, dpopJkt });
+  const sig = ml_dsa87.sign(msg, toKeyBytes(secretKey));
+  return {
+    challengeId: challenge.challengeId,
+    sub,
+    signature: toB64Url(sig),
+    ...(dpopJkt ? { dpopJkt } : {}),
+  };
+}
+
+/** Server side: verify an ML-DSA-87 login signature against a registered device public key. */
+export function verifyLoginSignature({ challengeId, nonce, sub, dpopJkt, signature, publicKey }) {
+  try {
+    const msg = buildLoginMessage({ challengeId, nonce, sub, dpopJkt });
+    return ml_dsa87.verify(toKeyBytes(signature), msg, toKeyBytes(publicKey));
+  } catch {
+    return false;
+  }
+}
+
+/** Client side: proof-of-possession signature for `POST /auth/register`. */
+export function signRegistration({ sub, publicKeyB64Url, secretKey }) {
+  return toB64Url(ml_dsa87.sign(buildRegisterMessage({ sub, publicKeyB64Url }), toKeyBytes(secretKey)));
+}
+
+export function verifyRegistration({ sub, publicKeyB64Url, signature }) {
+  try {
+    return ml_dsa87.verify(
+      toKeyBytes(signature),
+      buildRegisterMessage({ sub, publicKeyB64Url }),
+      toKeyBytes(publicKeyB64Url),
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Drop-in Express middleware enforcing `Authorization: Bearer syz-pq1.*` (+ optional PQ-DPoP). */

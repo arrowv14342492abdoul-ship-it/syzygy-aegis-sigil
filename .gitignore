@@ -1,0 +1,4 @@
+node_modules/
+.aegis-sigil/
+*.tmp
+aegis-sigil-client-key.json

@@ -1,0 +1,4 @@
+# Keep pre-bundled offline GitHub Action artifact tracked in git
+!dist/
+!dist/action.mjs
+node_modules/

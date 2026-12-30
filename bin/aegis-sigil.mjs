@@ -27,30 +27,73 @@ try {
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * @syzygy-pqc/aegis-sigil CLI & Standalone HTTP Auth Gateway
+ * @syzygy-pqc/aegis-sigil v1.2.0 CLI & HTTP Auth Gateway
  */
 
-import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import {
   PACKAGE_VERSION,
-  combineShamirShares,
-  createDpopProof,
-  deriveSlhDsaRecoveryIdentity,
+  createAegisSigilGatewayHandler,
   generateMlDsa87Identity,
-  issueSovereignPqToken,
-  signSlhDsaRecovery,
-  splitSecretShamir,
-  verifyDpopProof,
-  verifySlhDsaRecovery,
-  verifySovereignPqToken,
+  runSelfTest,
+  toCycloneDx16Cbom,
+  toSarif210,
 } from '../src/index.mjs';
 
-const args = process.argv.slice(2);
-const cmd = args[0] || '--help';
+const VALUE_FLAGS = new Set(['--license', '--crl', '--sarif', '--cbom', '--port']);
 
-if (cmd === '-v' || cmd === '--version') {
+function parseCliArgs(argv) {
+  const flags = {};
+  const positionals = [];
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i];
+    if (tok === '-h' || tok === '--help') {
+      flags.help = true;
+    } else if (tok === '-v' || tok === '--version') {
+      flags.version = true;
+    } else if (tok === '--json') {
+      flags.json = true;
+    } else if (tok === '--quiet') {
+      flags.quiet = true;
+    } else if (VALUE_FLAGS.has(tok) && i + 1 < argv.length) {
+      flags[tok.slice(2)] = argv[++i];
+    } else if (tok.startsWith('--') && tok.includes('=')) {
+      const eqIdx = tok.indexOf('=');
+      flags[tok.slice(2, eqIdx)] = tok.slice(eqIdx + 1);
+    } else if (!tok.startsWith('-')) {
+      positionals.push(tok);
+    }
+  }
+  return { cmd: positionals[0] || null, flags };
+}
+
+function writeJsonFile(outPath, obj) {
+  const abs = path.resolve(outPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+}
+
+function printUsage() {
+  console.log(`@syzygy-pqc/aegis-sigil v${PACKAGE_VERSION} (Apache-2.0 Post-Quantum Auth SDK & HTTP Gateway)
+Usage:
+  aegis-sigil keygen                                Generate a FIPS 204 ML-DSA-87 signing identity
+  aegis-sigil selftest [--sarif <f>] [--cbom <f>]   Run offline ML-DSA-87 + ES256 DPoP + Shamir SLH-DSA-256s test
+  aegis-sigil serve [--port 8787]                   Start HTTP Auth Gateway (/health, /auth/challenge, /auth/verify, /auth/introspect)
+  aegis-sigil --version                             Print package version
+`);
+}
+
+const { cmd, flags } = parseCliArgs(process.argv.slice(2));
+
+if (flags.version) {
   console.log(PACKAGE_VERSION);
+  process.exit(0);
+}
+
+if (flags.help || !cmd) {
+  printUsage();
   process.exit(0);
 }
 
@@ -74,75 +117,35 @@ if (cmd === 'keygen') {
 }
 
 if (cmd === 'selftest') {
-  const server = generateMlDsa87Identity();
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const pubJwk = publicKey.export({ format: 'jwk' });
-  const jkt = crypto
-    .createHash('sha256')
-    .update(JSON.stringify({ crv: pubJwk.crv, kty: pubJwk.kty, x: pubJwk.x, y: pubJwk.y }))
-    .digest('base64url');
-  const issued = issueSovereignPqToken({ sub: 'founder', role: 'OWNER', cnf: { jkt } }, server, { ttlSec: 900 });
-  const ok = verifySovereignPqToken(issued.token, server.publicKey);
-  const bad = verifySovereignPqToken(`${issued.token.slice(0, -4)}AAAA`, server.publicKey);
-  const dpop = createDpopProof({
-    method: 'GET',
-    urlPath: '/api/protected',
-    accessToken: issued.token,
-    privateKeyPem: privateKey.export({ format: 'pem', type: 'pkcs8' }),
-    publicJwk: pubJwk,
-  });
-  const dpopOk = verifyDpopProof(dpop, {
-    method: 'GET',
-    urlPath: '/api/protected',
-    accessToken: issued.token,
-    expectedThumbprint: jkt,
-  });
-  const seed96 = crypto.randomBytes(96);
-  const shares = splitSecretShamir(seed96, 2, 3);
-  const recovered = combineShamirShares([shares[0], shares[2]]);
-  const slh = deriveSlhDsaRecoveryIdentity(recovered);
-  const slhSig = signSlhDsaRecovery('aegis-sigil-recovery-selftest', slh.secretKey);
-  const slhOk = verifySlhDsaRecovery(slhSig, 'aegis-sigil-recovery-selftest', slh.publicKey);
-
-  if (ok.valid && !bad.valid && dpopOk.valid && slhOk) {
+  const report = runSelfTest();
+  if (flags.sarif) writeJsonFile(flags.sarif, toSarif210(report));
+  if (flags.cbom) writeJsonFile(flags.cbom, toCycloneDx16Cbom(report));
+  if (flags.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else if (report.ok) {
     console.log(
-      `[PASS] @syzygy-pqc/aegis-sigil v${PACKAGE_VERSION} selftest PASSED (ML-DSA-87 syz-pq1 token + PQ-DPoP + Shamir 2-of-3 SLH-DSA-256s recovery).`,
+      `[PASS] @syzygy-pqc/aegis-sigil v${PACKAGE_VERSION} selftest PASSED (${report.passedCount}/${report.totalCount}: ML-DSA-87 syz-pq1 + ES256 DPoP replay guard + Shamir 2-of-3 SLH-DSA-256s).`,
     );
-    process.exit(0);
+  } else {
+    console.error(`[FAIL] @syzygy-pqc/aegis-sigil v${PACKAGE_VERSION} selftest FAILED`);
   }
-  console.error('[FAIL] AEGIS-SIGIL selftest failed');
-  process.exit(1);
+  process.exit(report.ok ? 0 : 1);
 }
 
 if (cmd === 'serve') {
-  const port = Number(process.env.PORT || 8787);
-  const serverId = generateMlDsa87Identity();
-  const srv = http.createServer((req, res) => {
-    if (req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          status: 'ok',
-          service: '@syzygy-pqc/aegis-sigil-gateway',
-          version: PACKAGE_VERSION,
-          algorithm: 'FIPS-204-ML-DSA-87',
-          kid: serverId.kid,
-          publicKeyB64Url: serverId.publicKeyB64Url,
-        }),
-      );
-      return;
-    }
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not Found' }));
-  });
+  const port = Number(flags.port || process.env.PORT || 8787);
+  const seedHex = (process.env.AEGIS_SIGIL_SEED_HEX || '').trim();
+  const serverId =
+    /^[0-9a-fA-F]{64}$/.test(seedHex)
+      ? generateMlDsa87Identity(Buffer.from(seedHex, 'hex'))
+      : generateMlDsa87Identity();
+  const handler = createAegisSigilGatewayHandler({ serverIdentity: serverId });
+  const srv = http.createServer(handler);
   srv.listen(port, '0.0.0.0', () => {
-    console.log(`AEGIS-SIGIL PQC Auth Gateway listening on :${port} (kid=${serverId.kid})`);
+    console.log(`AEGIS-SIGIL PQC Auth Gateway v${PACKAGE_VERSION} listening on :${port} (kid=${serverId.kid}, persistentKey=${/^[0-9a-fA-F]{64}$/.test(seedHex)})`);
   });
 } else {
-  console.log(`@syzygy-pqc/aegis-sigil v${PACKAGE_VERSION} (Apache-2.0 Zero-Password PQC Auth)
-Usage:
-  aegis-sigil keygen     Generate a FIPS 204 ML-DSA-87 signing identity
-  aegis-sigil selftest   Run full ML-DSA-87 + PQ-DPoP + Shamir 2-of-3 SLH-DSA-256s test
-  aegis-sigil serve      Start lightweight PQC Auth Gateway HTTP server (PORT=8787)
-`);
+  console.error(`[ERROR] Unknown command: "${cmd}"`);
+  printUsage();
+  process.exit(2);
 }

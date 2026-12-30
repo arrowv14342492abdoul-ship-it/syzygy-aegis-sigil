@@ -1,0 +1,49 @@
+name: 'SYZYGY AEGIS-SIGIL (FIPS 204 ML-DSA-87 & SLH-DSA-256s Auth Verifier)'
+description: 'Apache-2.0 post-quantum authentication verifier (ML-DSA-87 syz-pq1.* tokens, ES256 DPoP replay guard & Shamir GF(256) SLH-DSA-256s recovery) with SARIF 2.1.0 & CycloneDX 1.6 CBOM.'
+author: 'Syzygy Holdings B.V.'
+branding:
+  icon: 'key'
+  color: 'blue'
+
+inputs:
+  sarif-output:
+    description: 'Optional output path for OASIS SARIF 2.1.0 report'
+    required: false
+    default: 'aegis-sigil.sarif'
+  cbom-output:
+    description: 'Optional output path for OWASP CycloneDX 1.6 CBOM report'
+    required: false
+    default: 'aegis-sigil.cdx.json'
+  license:
+    description: 'Optional base64 or path to offline ML-DSA-87 .syzygy-lic.json license'
+    required: false
+    default: ''
+  quiet:
+    description: 'Suppress non-essential stderr footer (true/false)'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run pre-bundled @syzygy-pqc/aegis-sigil v1.2.0 offline verification
+      shell: bash
+      env:
+        SYZYGY_LICENSE: ${{ inputs.license }}
+        SYZYGY_QUIET: ${{ inputs.quiet == 'true' && '1' || '0' }}
+        INPUT_SARIF: ${{ inputs.sarif-output }}
+        INPUT_CBOM: ${{ inputs.cbom-output }}
+      run: |
+        set -euo pipefail
+        node "${{ github.action_path }}/dist/action.mjs" selftest --sarif "$INPUT_SARIF" --cbom "$INPUT_CBOM"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "### SYZYGY PQC Auth Check — \`@syzygy-pqc/aegis-sigil@1.2.0\`"
+            echo ""
+            echo "| Package | License | Runtime Deps | Status |"
+            echo "| :--- | :---: | :---: | :---: |"
+            echo "| \`@syzygy-pqc/aegis-sigil\` | Apache-2.0 | 1 (\`@noble/post-quantum\`) | PASS |"
+            echo ""
+            echo "> Enterprise HSM custody, WebAuthn L3 PRF & 14-day Pro trials: https://syzygy-pqc.eu/?dealroom=commercial&pkg=aegis-sigil&cliff=cnsa2-cra-nis2-jan1&sku=syz-aegis-sigil-starter-mo"
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
